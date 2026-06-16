@@ -1,0 +1,27 @@
+{
+  "name": "cursor-watchout-erizos",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Watchout|Erizos Templates",
+  "author": "Watchout Erizos",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5175 --strictPort",
+    "build": "tsc && vite build",
+    "build:portable": "npm run build && node scripts/package-portable.mjs",
+    "build:exe": "npm run build && electron-builder --win portable --config electron-builder.json",
+    "electron:dev": "npm run build && electron .",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "electron": "^35.7.5",
+    "electron-builder": "^25.1.8",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.10"
+  }
+}

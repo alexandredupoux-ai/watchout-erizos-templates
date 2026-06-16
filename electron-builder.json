@@ -1,0 +1,29 @@
+{
+  "appId": "com.watchout.erizos.bridge",
+  "productName": "Watchout|Erizos Templates",
+  "copyright": "Copyright © 2026",
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "hostname-resolver.cjs",
+    "package.json"
+  ],
+  "asar": true,
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "Watchout-Erizos-Bridge-Portable.${ext}",
+    "signAndEditExecutable": false
+  },
+  "portable": {
+    "artifactName": "Watchout-Erizos-Bridge-Portable.${ext}"
+  }
+}
