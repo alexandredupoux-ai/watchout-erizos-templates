@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { WatchoutApiClient, readStoredWatchoutHost, storeWatchoutHost, formatWatchoutConnectionErrorMessage } from './watchoutApi'
+import { WatchoutApiClient, storeWatchoutHost, formatWatchoutConnectionErrorMessage } from './watchoutApi'
 import { resolveWatchoutHostname } from './resolveHostname'
 import {
   createPresetId,
-  readActivePresetId,
-  readStoredPresets,
+  loadAppStorage,
+  saveAppStorage,
   storeActivePresetId,
-  storePresets,
   type RunnerConfig,
   type WatchoutPreset,
 } from './watchoutPresets'
@@ -412,14 +411,72 @@ const downloadTextFile = (filename: string, content: string, mimeType: string) =
   URL.revokeObjectURL(url)
 }
 
-const initialPresets = readStoredPresets()
-const initialActivePresetId = readActivePresetId()
-const initialActivePreset = initialActivePresetId
-  ? initialPresets.find((preset) => preset.id === initialActivePresetId)
-  : undefined
-const initialHost =
-  initialActivePreset?.watchoutHost?.trim() || readStoredWatchoutHost()
-const initialHostname = initialActivePreset?.watchoutHostname ?? ''
+function StudioCreateModal({
+  name,
+  onNameChange,
+  onCreate,
+  onCancel,
+}: {
+  name: string
+  onNameChange: (value: string) => void
+  onCreate: () => void
+  onCancel: () => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCancel()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onCancel])
+
+  return (
+    <div className="modal-backdrop" onClick={onCancel} role="presentation">
+      <div
+        className="modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="studio-modal-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id="studio-modal-title">Nom du studio</h2>
+        <label htmlFor="newStudioName" className="modal-label">
+          Nom du studio
+        </label>
+        <input
+          ref={inputRef}
+          id="newStudioName"
+          value={name}
+          onChange={(event) => onNameChange(event.target.value)}
+          placeholder="ex. studio1, studio2"
+          aria-label="Nom du studio"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              onCreate()
+            }
+          }}
+        />
+        <div className="modal-actions">
+          <button type="button" className="studio-cancel-btn" onClick={onCancel}>
+            Annuler
+          </button>
+          <button type="button" className="studio-save-btn" onClick={onCreate}>
+            Créer
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
   const isDark = theme === 'dark'
@@ -460,20 +517,18 @@ function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }
 function App() {
   const [page, setPage] = useState<PageId>('templates')
   const [theme, setTheme] = useState<Theme>(resolveInitialTheme)
-  const [presets, setPresets] = useState<WatchoutPreset[]>(initialPresets)
-  const [activePresetId, setActivePresetId] = useState<string | null>(
-    initialActivePreset ? initialActivePresetId : null,
-  )
+  const [presets, setPresets] = useState<WatchoutPreset[]>([])
+  const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [newStudioName, setNewStudioName] = useState('')
-  const [showNewStudioForm, setShowNewStudioForm] = useState(false)
+  const [showStudioModal, setShowStudioModal] = useState(false)
   const [studioFeedback, setStudioFeedback] = useState('')
-  const [watchoutHost, setWatchoutHost] = useState(initialHost)
-  const [watchoutHostname, setWatchoutHostname] = useState(initialHostname)
-  const [connectedWatchoutHost, setConnectedWatchoutHost] = useState(initialHost)
+  const [watchoutHost, setWatchoutHost] = useState('')
+  const [watchoutHostname, setWatchoutHostname] = useState('')
+  const [connectedWatchoutHost, setConnectedWatchoutHost] = useState('')
   const [hostnameLoading, setHostnameLoading] = useState(false)
   const hostnameRequestRef = useRef(0)
   const connectionAttemptRef = useRef(0)
-  const hostnameEditedRef = useRef(Boolean(initialHostname.trim()))
+  const hostnameEditedRef = useRef(false)
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle')
   const [connectionMessage, setConnectionMessage] = useState('')
   const [activeShowName, setActiveShowName] = useState('Unknown show')
@@ -483,9 +538,7 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [timelines, setTimelines] = useState<TimelineSummary[]>([])
   const [selectedTemplateTimelineIds, setSelectedTemplateTimelineIds] = useState<string[]>([])
-  const [runners, setRunners] = useState<RunnerConfig[]>(
-    initialActivePreset?.runners.map((runner) => ({ ...runner })) ?? [],
-  )
+  const [runners, setRunners] = useState<RunnerConfig[]>([])
 
   const api = useMemo(() => new WatchoutApiClient(connectedWatchoutHost), [connectedWatchoutHost])
   const activePreset = useMemo(
@@ -517,9 +570,22 @@ function App() {
     return hints
   }, [displayWatchoutHostname, validRunners.length])
 
-  const persistPresets = (nextPresets: WatchoutPreset[]) => {
+  const persistPresets = (nextPresets: WatchoutPreset[], nextActivePresetId = activePresetId) => {
     setPresets(nextPresets)
-    storePresets(nextPresets)
+    void saveAppStorage({ presets: nextPresets, activePresetId: nextActivePresetId })
+  }
+
+  const resetConnectionState = () => {
+    setWatchoutHost('')
+    setWatchoutHostname('')
+    setRunners([])
+    setConnectedWatchoutHost('')
+    setTimelines([])
+    setSelectedTemplateTimelineIds([])
+    setConnectionStatus('idle')
+    setConnectionMessage('')
+    setActiveShowName('Unknown show')
+    hostnameEditedRef.current = false
   }
 
   const resolveHostnameForHost = async (
@@ -598,26 +664,32 @@ function App() {
     const preset: WatchoutPreset = {
       id: createPresetId(),
       name,
-      ...getCurrentPresetData(),
+      watchoutHost: '',
+      watchoutHostname: '',
+      runners: [],
     }
-    persistPresets([...presets, preset])
+    const nextPresets = [...presets, preset]
+    persistPresets(nextPresets, preset.id)
     setActivePresetId(preset.id)
     storeActivePresetId(preset.id)
+    resetConnectionState()
     setNewStudioName('')
-    setShowNewStudioForm(false)
-    setStudioFeedback(`Studio « ${name} » créé.`)
-    void connectToWatchout(undefined, preset.watchoutHost)
+    setShowStudioModal(false)
+    setStudioFeedback(`Studio « ${name} » créé. Configurez le serveur Watchout ci-dessous.`)
   }
 
-  const deleteActiveStudio = () => {
-    if (!activePresetId) {
-      return
+  const deleteStudio = (presetId: string) => {
+    const preset = presets.find((item) => item.id === presetId)
+    const nextPresets = presets.filter((item) => item.id !== presetId)
+    const wasActive = presetId === activePresetId
+    const nextActiveId = wasActive ? null : activePresetId
+    persistPresets(nextPresets, nextActiveId)
+    if (wasActive) {
+      setActivePresetId(null)
+      storeActivePresetId(null)
+      resetConnectionState()
     }
-    const name = activePreset?.name
-    persistPresets(presets.filter((preset) => preset.id !== activePresetId))
-    setActivePresetId(null)
-    storeActivePresetId(null)
-    setStudioFeedback(name ? `Studio « ${name} » supprimé.` : 'Studio supprimé.')
+    setStudioFeedback(preset ? `Studio « ${preset.name} » supprimé.` : 'Studio supprimé.')
   }
 
   const syncTimelines = (timelineList: TimelineSummary[]) => {
@@ -836,46 +908,22 @@ function App() {
   }, [watchoutHost])
 
   useEffect(() => {
-    const host = initialHost.trim()
-    if (!host) {
-      setConnectionStatus('idle')
-      return
-    }
+    let cancelled = false
 
-    const attemptId = ++connectionAttemptRef.current
-    const bootstrapClient = new WatchoutApiClient(host)
-
-    const bootstrap = async () => {
-      setConnectionStatus('checking')
-      setConnectionMessage('')
-      try {
-        const connection = await bootstrapClient.verifyConnection()
-        if (attemptId !== connectionAttemptRef.current) {
-          return
-        }
-        storeWatchoutHost(host)
-        setConnectedWatchoutHost(bootstrapClient.getWatchoutHost())
-        const infoData = await syncFromConnector(bootstrapClient, { source: 'Démarrage app' })
-        if (attemptId !== connectionAttemptRef.current) {
-          return
-        }
-        void resolveHostnameForHost(host, infoData)
-        setConnectionStatus('connected')
-        setConnectionMessage(
-          connection.version ? `${connection.profile} ${connection.version}` : connection.profile,
-        )
-      } catch (unknownError) {
-        if (attemptId !== connectionAttemptRef.current) {
-          return
-        }
-        const message =
-          unknownError instanceof Error ? unknownError.message : 'Unable to load timelines on startup'
-        setConnectionStatus('error')
-        setConnectionMessage(formatWatchoutConnectionErrorMessage(host, unknownError))
-        recordError(message, 'Démarrage app')
+    const bootstrapFromStorage = async () => {
+      const storage = await loadAppStorage()
+      if (cancelled) {
+        return
       }
+
+      setPresets(storage.presets)
     }
-    void bootstrap()
+
+    void bootstrapFromStorage()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   return (
@@ -953,10 +1001,11 @@ function App() {
           <section className="card result-card">
             <h2>Templates</h2>
             <div className="show-row">
-              <p>Show: {activeShowName}</p>
+              <p>Show: {connectionStatus === 'connected' ? activeShowName : '—'}</p>
               <button
                 type="button"
                 className="btn-compact"
+                disabled={connectionStatus !== 'connected'}
                 onClick={() =>
                   runAction(async () => {
                     setSelectedTemplateTimelineIds([])
@@ -968,14 +1017,26 @@ function App() {
                 Refresh
               </button>
             </div>
-            <p>Sélectionnez une ou plusieurs timelines à inclure dans le fichier template.</p>
-            <TimelineTree
-              timelines={timelines}
-              selectedIds={selectedTemplateTimelineIds}
-              onToggleTimeline={toggleTemplateTimeline}
-              onToggleMany={toggleManyTemplateTimelines}
-              onToggleAll={() => toggleManyTemplateTimelines(allTimelineIds)}
-            />
+            {connectionStatus !== 'connected' ? (
+              <p className="templates-empty">
+                {activePreset
+                  ? 'Connectez le studio à Watchout pour afficher les timelines.'
+                  : 'Chargez un studio et connectez-vous à Watchout pour afficher les timelines.'}
+              </p>
+            ) : timelines.length === 0 ? (
+              <p className="templates-empty">Aucune timeline dans le show actuel.</p>
+            ) : (
+              <>
+                <p>Sélectionnez une ou plusieurs timelines à inclure dans le fichier template.</p>
+                <TimelineTree
+                  timelines={timelines}
+                  selectedIds={selectedTemplateTimelineIds}
+                  onToggleTimeline={toggleTemplateTimeline}
+                  onToggleMany={toggleManyTemplateTimelines}
+                  onToggleAll={() => toggleManyTemplateTimelines(allTimelineIds)}
+                />
+              </>
+            )}
             <div className="selection-count">
               <p>{formatSelectedTimelineCount(selectedTemplateTimelineIds.length)}</p>
               <p>{formatTemplateCount(selectedErizosTemplateCount)}</p>
@@ -1073,15 +1134,15 @@ function App() {
                 type="button"
                 className="studio-add-btn"
                 onClick={() => {
-                  setShowNewStudioForm((current) => !current)
                   setNewStudioName('')
+                  setShowStudioModal(true)
                 }}
               >
                 + Studio
               </button>
             </div>
 
-            {presets.length === 0 && !showNewStudioForm ? (
+            {presets.length === 0 ? (
               <p className="studio-empty">Aucun studio. Cliquez sur + Studio pour en créer un.</p>
             ) : (
               <div className="studio-grid" role="list">
@@ -1104,72 +1165,52 @@ function App() {
                         )}
                         {isActive && <span className="studio-active-badge">Actif</span>}
                       </div>
-                      <button
-                        type="button"
-                        className="studio-load-btn"
-                        onClick={() => loadPreset(preset.id)}
-                        aria-label={`Charger ${preset.name}`}
-                      >
-                        Charger
-                      </button>
+                      <div className="studio-card-actions">
+                        <button
+                          type="button"
+                          className="studio-load-btn"
+                          onClick={() => loadPreset(preset.id)}
+                          aria-label={`Charger ${preset.name}`}
+                        >
+                          Charger
+                        </button>
+                        <button
+                          type="button"
+                          className="studio-delete-btn"
+                          onClick={() => deleteStudio(preset.id)}
+                          aria-label={`Supprimer ${preset.name}`}
+                        >
+                          Supprimer
+                        </button>
+                      </div>
                     </article>
                   )
                 })}
               </div>
             )}
 
-            {showNewStudioForm && (
-              <div className="studio-create-form">
-                <label htmlFor="newStudioName">Nom du studio</label>
-                <div className="studio-create-row">
-                  <input
-                    id="newStudioName"
-                    value={newStudioName}
-                    onChange={(event) => setNewStudioName(event.target.value)}
-                    placeholder="ex. studio1, studio2"
-                    aria-label="Nom du studio"
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        createStudio()
-                      }
-                    }}
-                  />
-                  <button type="button" onClick={createStudio}>
-                    Créer
-                  </button>
-                  <button
-                    type="button"
-                    className="studio-cancel-btn"
-                    onClick={() => {
-                      setShowNewStudioForm(false)
-                      setNewStudioName('')
-                    }}
-                  >
-                    Annuler
-                  </button>
-                </div>
-                <p className="studio-create-hint">
-                  Le studio sera créé avec l&apos;IP et les runners actuellement affichés ci-dessous.
-                </p>
-              </div>
-            )}
-
           </section>
+
+          {showStudioModal && (
+            <StudioCreateModal
+              name={newStudioName}
+              onNameChange={setNewStudioName}
+              onCreate={createStudio}
+              onCancel={() => {
+                setShowStudioModal(false)
+                setNewStudioName('')
+              }}
+            />
+          )}
 
           {studioFeedback && <p className="studio-feedback studio-feedback-banner">{studioFeedback}</p>}
 
-          <section className="card config-section config-section-server" aria-labelledby="server-heading">
+          {activePreset && (
+            <section className="card config-section config-section-server" aria-labelledby="server-heading">
             <h2 id="server-heading">Serveur &amp; Runners</h2>
-            {activePreset ? (
-              <p className="studio-editing-label">
-                Studio en cours d&apos;édition : <strong>{activePreset.name}</strong>
-              </p>
-            ) : (
-              <p className="studio-editing-label muted">
-                Chargez ou créez un studio pour configurer le serveur et les runners.
-              </p>
-            )}
+            <p className="studio-editing-label">
+              Studio en cours d&apos;édition : <strong>{activePreset.name}</strong>
+            </p>
 
             <h3 className="config-subtitle">Serveur Watchout</h3>
             <form className="watchout-server-form stack" onSubmit={(event) => void connectToWatchout(event)}>
@@ -1262,14 +1303,15 @@ function App() {
             </div>
 
             <div className="studio-save-actions">
-              <button type="button" className="studio-save-btn" onClick={saveActiveStudio} disabled={!activePresetId}>
+              <button type="button" className="studio-save-btn" onClick={saveActiveStudio}>
                 Enregistrer le studio
               </button>
-              <button type="button" onClick={deleteActiveStudio} disabled={!activePresetId}>
+              <button type="button" onClick={() => deleteStudio(activePreset.id)}>
                 Supprimer le studio
               </button>
             </div>
           </section>
+          )}
         </main>
       )}
     </div>

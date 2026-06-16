@@ -64,6 +64,57 @@ export const storeActivePresetId = (id: string | null) => {
   }
 }
 
+export type AppStoragePayload = {
+  presets: WatchoutPreset[]
+  activePresetId: string | null
+}
+
+export const isElectronStorageAvailable = (): boolean =>
+  typeof window !== 'undefined' && typeof window.electronStorage !== 'undefined'
+
+export const loadAppStorage = async (): Promise<AppStoragePayload> => {
+  if (isElectronStorageAvailable()) {
+    try {
+      const data = await window.electronStorage!.read()
+      if (data && (Array.isArray(data.presets) || data.activePresetId != null)) {
+        return {
+          presets: Array.isArray(data.presets) ? data.presets.filter(isWatchoutPreset) : [],
+          activePresetId: typeof data.activePresetId === 'string' ? data.activePresetId : null,
+        }
+      }
+    } catch {
+      // Fall through to localStorage migration.
+    }
+
+    const fromLocal: AppStoragePayload = {
+      presets: readStoredPresets(),
+      activePresetId: readActivePresetId(),
+    }
+    if (fromLocal.presets.length > 0 || fromLocal.activePresetId) {
+      await saveAppStorage(fromLocal)
+    }
+    return fromLocal
+  }
+
+  return {
+    presets: readStoredPresets(),
+    activePresetId: readActivePresetId(),
+  }
+}
+
+export const saveAppStorage = async (payload: AppStoragePayload): Promise<void> => {
+  storePresets(payload.presets)
+  storeActivePresetId(payload.activePresetId)
+
+  if (isElectronStorageAvailable()) {
+    try {
+      await window.electronStorage!.write(payload)
+    } catch {
+      // localStorage fallback already applied above.
+    }
+  }
+}
+
 const isWatchoutPreset = (value: unknown): value is WatchoutPreset => {
   if (!value || typeof value !== 'object') {
     return false

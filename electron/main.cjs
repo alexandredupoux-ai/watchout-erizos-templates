@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, ipcMain } = require('electron')
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -22,6 +22,28 @@ const MIME_TYPES = {
 let server = null
 let appUrl = ''
 let mainWindow = null
+
+const STORAGE_FILE = 'app-config.json'
+
+const getStoragePath = () => path.join(app.getPath('userData'), STORAGE_FILE)
+
+const readStorageFile = () => {
+  try {
+    const filePath = getStoragePath()
+    if (!fs.existsSync(filePath)) {
+      return null
+    }
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+const writeStorageFile = (data) => {
+  const filePath = getStoragePath()
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8')
+}
 
 const getDistPath = () =>
   app.isPackaged ? path.join(app.getAppPath(), 'dist') : path.join(__dirname, '..', 'dist')
@@ -145,6 +167,7 @@ const createMainWindow = () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   })
 
@@ -161,6 +184,13 @@ const shutdown = () => {
     server = null
   }
 }
+
+ipcMain.handle('storage:read', () => readStorageFile())
+
+ipcMain.handle('storage:write', (_event, data) => {
+  writeStorageFile(data)
+  return true
+})
 
 app.whenReady().then(async () => {
   const distPath = getDistPath()
